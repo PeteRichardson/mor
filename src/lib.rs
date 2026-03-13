@@ -15,11 +15,12 @@ impl MachO {
     /// Returns an error if the file is not a valid Mach-O file
     pub fn from_path(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let mut file = File::open(path)?;
-        let mut buffer = [0u8; 4];
+        let mut buffer = [0u8; 8];
         file.read_exact(&mut buffer)?;
 
-        let magic_number = u32::from_le_bytes(buffer);
-        let header = MachOHeader::new(magic_number);
+        let magic_number = u32::from_le_bytes([buffer[0], buffer[1], buffer[2], buffer[3]]);
+        let cpu_type = u32::from_le_bytes([buffer[4], buffer[5], buffer[6], buffer[7]]);
+        let header = MachOHeader::new(magic_number, cpu_type);
 
         // Validate that it's actually a Mach-O file
         if header.architecture().is_none() {
