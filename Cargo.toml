@@ -8,3 +8,7 @@ edition = "2024"
 [[test]]
 name = "test_MachOHeader"
 path = "tests/test_MachOHeader.rs"
+
+[[example]]
+name = "mor"
+path = "examples/mor.rs"
