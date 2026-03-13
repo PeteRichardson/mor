@@ -1,3 +1,6 @@
+use std::fs::File;
+use std::io::Read;
+
 pub struct MachOHeader {
     magic_number: u32,
 }
@@ -32,6 +35,43 @@ impl MachOHeader {
         } else {
             None
         }
+    }
+}
+
+pub struct MachO {
+    header: MachOHeader,
+}
+
+impl MachO {
+    /// Creates a MachO instance from a file path
+    /// Returns an error if the file is not a valid Mach-O file
+    pub fn from_path(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut file = File::open(path)?;
+        let mut buffer = [0u8; 4];
+        file.read_exact(&mut buffer)?;
+
+        let magic_number = u32::from_le_bytes(buffer);
+        let header = MachOHeader::new(magic_number);
+
+        // Validate that it's actually a Mach-O file
+        if header.architecture().is_none() {
+            return Err("Not a Mach-O file".into());
+        }
+
+        Ok(MachO { header })
+    }
+
+    /// Dumps the Mach-O header information
+    pub fn dump(&self) {
+        let arch = self
+            .header
+            .architecture()
+            .expect("Should have validated magic number");
+        println!(
+            "Mach-O header information:\nMagic:\t {} Mach-O [0x{:08x}]",
+            arch,
+            self.header.magic_number()
+        );
     }
 }
 
