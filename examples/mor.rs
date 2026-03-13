@@ -1,22 +1,48 @@
+use clap::Parser;
 use mor::MachOHeader;
+use std::fs::File;
+use std::io::Read;
+
+#[derive(Parser)]
+#[command(name = "mor")]
+#[command(about = "Mach-O file analyzer", long_about = None)]
+struct Args {
+    /// File to analyze
+    #[arg(value_name = "FILE")]
+    filename: String,
+}
 
 fn main() {
-    println!("MachOHeader Example");
-    println!("==================");
+    let args = Args::parse();
 
-    // Create a MachOHeader with a standard Mach-O magic number
-    let header = MachOHeader::new(0xfeedface);
-    println!(
-        "Created MachOHeader with magic number: 0x{:x}",
-        header.magic_number()
-    );
+    // Try to open and read the file
+    match File::open(&args.filename) {
+        Ok(mut file) => {
+            let mut buffer = [0u8; 4];
+            match file.read_exact(&mut buffer) {
+                Ok(_) => {
+                    // Convert the first 4 bytes to a u32 (little-endian)
+                    let magic_number = u32::from_le_bytes(buffer);
+                    let header = MachOHeader::new(magic_number);
 
-    // Create another header with 64-bit magic number
-    let header_64 = MachOHeader::new(0xfeedfacf);
-    println!(
-        "Created 64-bit MachOHeader with magic number: 0x{:x}",
-        header_64.magic_number()
-    );
-
-    println!("\nExample completed successfully!");
+                    match header.architecture() {
+                        Some(arch) => println!(
+                            "Mach-O header information:\nMagic:\t {} Mach-O [0x{:08x}]",
+                            arch,
+                            header.magic_number()
+                        ),
+                        None => println!("Not a Mach-O file"),
+                    }
+                }
+                Err(e) => {
+                    eprintln!("Error reading file: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("Error opening file: {}", e);
+            std::process::exit(1);
+        }
+    }
 }
