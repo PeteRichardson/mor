@@ -1,3 +1,31 @@
+//! A library for parsing and analyzing Mach-O binary file headers.
+//!
+//! This crate provides functionality to read and parse the header of Mach-O files,
+//! which is the executable format used by macOS and iOS. It can extract and display
+//! information about the file's architecture, CPU type, file type, various flags,
+//! and load commands (segments and sections).
+//!
+//! # Example
+//!
+//! ```no_run
+//! use mor::MachO;
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let macho = MachO::from_path("/usr/bin/ls")?;
+//! macho.dump();
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Mach-O Structure
+//!
+//! A Mach-O file consists of:
+//! - **Header** (32 bytes): Core metadata about the binary
+//! - **Load Commands**: Variable-length structures describing segments, sections, symbols, etc.
+//!
+//! The header specifies `n_cmds` (number of load commands) and `size_of_cmds` (total bytes),
+//! allowing the parser to read all load commands that follow immediately after the header.
+
 mod macho_header;
 
 use std::fs::File;
@@ -5,14 +33,39 @@ use std::io::Read;
 
 pub use macho_header::MachOHeader;
 
+/// Represents a parsed Mach-O binary file.
+///
+/// This struct provides an interface for reading and analyzing Mach-O file headers.
+/// It manages the underlying header structure and provides methods for accessing
+/// parsed header information.
 #[derive(Debug)]
 pub struct MachO {
     header: MachOHeader,
 }
 
 impl MachO {
-    /// Creates a MachO instance from a file path
-    /// Returns an error if the file is not a valid Mach-O file
+    /// Parses a Mach-O file from the specified file path.
+    ///
+    /// Reads the first 32 bytes of the file to extract the Mach-O header and validates
+    /// that it contains a valid Mach-O magic number (supporting both 32-bit and 64-bit,
+    /// and both big-endian and little-endian formats).
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The file path to read the Mach-O header from
+    ///
+    /// # Returns
+    ///
+    /// * `Ok(MachO)` - Successfully parsed Mach-O header
+    /// * `Err` - If the file cannot be read, is too small, or contains an invalid magic number
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// # use mor::MachO;
+    /// let macho = MachO::from_path("/bin/ls")?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn from_path(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let mut file = File::open(path)?;
         let mut buffer = [0u8; 32];
@@ -46,7 +99,15 @@ impl MachO {
         Ok(MachO { header })
     }
 
-    /// Dumps the Mach-O header information
+    /// Prints the parsed Mach-O header information to standard output.
+    ///
+    /// Displays all header fields in a human-readable format, including:
+    /// - Architecture (32-bit or 64-bit)
+    /// - Magic number in hexadecimal
+    /// - CPU type and subtype
+    /// - File type
+    /// - Number of load commands and their total size
+    /// - Flags with human-readable names
     pub fn dump(&self) {
         self.header.dump();
     }

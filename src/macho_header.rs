@@ -1,3 +1,43 @@
+//! Mach-O header parsing and field accessors.
+//!
+//! This module defines the `MachOHeader` structure which represents the parsed header
+//! of a Mach-O binary file. It provides methods to access individual header fields,
+//! convert numeric values to human-readable names, and format header information for display.
+//!
+//! The Mach-O header is a fixed-size structure (32 bytes) that appears at the beginning
+//! of every Mach-O file. It contains metadata about the binary including architecture,
+//! file type, load command information, and various flags.
+
+/// Represents the parsed header of a Mach-O binary file.
+///
+/// The header contains 8 fields that provide essential information about a Mach-O binary:
+/// - `magic_number`: Identifies the file as Mach-O and its endianness/bitness
+/// - `cpu_type`: The CPU architecture (e.g., x86_64, ARM64)
+/// - `cpu_subtype`: The specific CPU subtype/variant
+/// - `file_type`: The kind of file (executable, library, object file, etc.)
+/// - `n_cmds`: The number of load commands following the header
+/// - `size_of_cmds`: The total size of all load commands in bytes
+/// - `flags`: Various binary flags affecting execution
+/// - `reserved`: Reserved field (only used in 64-bit headers)
+///
+/// # Example
+///
+/// ```
+/// # use mor::MachOHeader;
+/// let header = MachOHeader::new(
+///     0xcffaedfe,  // 64-bit little-endian magic
+///     0x0100000c,  // ARM64 CPU
+///     0x00000001,  // ARMv8 subtype
+///     0x02,        // MH_EXECUTE
+///     23,          // 23 load commands
+///     1864,        // 1864 bytes of commands
+///     0x00218085,  // various flags
+///     0            // reserved
+/// );
+/// assert_eq!(header.cpu_type_name(), "ARM64");
+/// assert_eq!(header.cpu_subtype_name(), "ARMv8");
+/// assert_eq!(header.file_type_name(), "MH_EXECUTE");
+/// ```
 #[derive(Debug)]
 pub struct MachOHeader {
     magic_number: u32,
@@ -11,7 +51,18 @@ pub struct MachOHeader {
 }
 
 impl MachOHeader {
-    /// Creates a new MachOHeader with all fields
+    /// Creates a new MachOHeader with all fields specified.
+    ///
+    /// # Arguments
+    ///
+    /// * `magic_number` - The magic number identifying the file format and byte order
+    /// * `cpu_type` - The CPU architecture (e.g., 0x0100000c for ARM64)
+    /// * `cpu_subtype` - The CPU variant/subtype
+    /// * `file_type` - The type of Mach-O file (e.g., 0x02 for executable)
+    /// * `n_cmds` - The number of load commands
+    /// * `size_of_cmds` - The total size of load commands in bytes
+    /// * `flags` - Binary flags
+    /// * `reserved` - Reserved field (used in 64-bit headers only)
     pub fn new(
         magic_number: u32,
         cpu_type: u32,
@@ -34,47 +85,55 @@ impl MachOHeader {
         }
     }
 
-    /// Returns the magic number of this Mach-O header
+    /// Returns the magic number identifying this Mach-O file's format and byte order.
+    ///
+    /// Valid values are:
+    /// - `0xfeedface` - 32-bit big-endian
+    /// - `0xcefaedfe` - 32-bit little-endian
+    /// - `0xfeedfacf` - 64-bit big-endian
+    /// - `0xcffaedfe` - 64-bit little-endian
     pub fn magic_number(&self) -> u32 {
         self.magic_number
     }
 
-    /// Returns the CPU type of this Mach-O header
+    /// Returns the raw CPU type value from this header.
     pub fn cpu_type(&self) -> u32 {
         self.cpu_type
     }
 
-    /// Returns the CPU subtype of this Mach-O header
+    /// Returns the raw CPU subtype value from this header.
     pub fn cpu_subtype(&self) -> u32 {
         self.cpu_subtype
     }
 
-    /// Returns the file type of this Mach-O header
+    /// Returns the raw file type value from this header.
     pub fn file_type(&self) -> u32 {
         self.file_type
     }
 
-    /// Returns the number of load commands
+    /// Returns the number of load commands that follow this header.
     pub fn n_cmds(&self) -> u32 {
         self.n_cmds
     }
 
-    /// Returns the total size of load commands (in bytes)
+    /// Returns the total size of all load commands in bytes.
     pub fn size_of_cmds(&self) -> u32 {
         self.size_of_cmds
     }
 
-    /// Returns the flags
+    /// Returns the raw flags value from this header.
     pub fn flags(&self) -> u32 {
         self.flags
     }
 
-    /// Returns the reserved field (64-bit only)
+    /// Returns the reserved field (used only in 64-bit Mach-O headers).
     pub fn reserved(&self) -> u32 {
         self.reserved
     }
 
-    /// Returns a human-readable CPU type name
+    /// Returns a human-readable name for the CPU type.
+    ///
+    /// Returns values like "ARM64", "x86_64", "ARM", "i386", "PowerPC", or "Unknown".
     pub fn cpu_type_name(&self) -> &'static str {
         match self.cpu_type {
             0x00000006 => "PowerPC",
@@ -86,7 +145,13 @@ impl MachOHeader {
         }
     }
 
-    /// Returns a human-readable CPU subtype name
+    /// Returns a human-readable name for the CPU subtype.
+    ///
+    /// The mapping is CPU-type dependent. For example:
+    /// - ARM64: "ARMv8", "ARMv8.1", "ARMv8.2", etc.
+    /// - ARM: "ARMv4t", "ARMv6", "ARMv7", etc.
+    /// - x86_64: "All", "Haswell"
+    /// - i386: "All", "i486", "i486SX", "Pentium"
     pub fn cpu_subtype_name(&self) -> &'static str {
         match self.cpu_type {
             0x0100000c => {
@@ -140,7 +205,9 @@ impl MachOHeader {
         }
     }
 
-    /// Returns a human-readable file type name
+    /// Returns a human-readable name for the file type.
+    ///
+    /// Returns values like "MH_OBJECT", "MH_EXECUTE", "MH_DYLIB", etc.
     pub fn file_type_name(&self) -> &'static str {
         match self.file_type {
             0x01 => "MH_OBJECT",
@@ -155,37 +222,52 @@ impl MachOHeader {
         }
     }
 
-    /// Returns a boolean indicating if the MH_NOUNDEFS flag is set
+    /// Checks if the `NOUNDEFS` flag is set.
+    ///
+    /// When set, this flag indicates the binary has no undefined references.
     pub fn flag_noundefs(&self) -> bool {
         (self.flags & 0x0001) != 0
     }
 
-    /// Returns a boolean indicating if the MH_DYLDLINK flag is set
+    /// Checks if the `DYLDLINK` flag is set.
+    ///
+    /// When set, this flag indicates the binary requires dynamic linking.
     pub fn flag_dyldlink(&self) -> bool {
         (self.flags & 0x0004) != 0
     }
 
-    /// Returns a boolean indicating if the MH_TWOLEVEL flag is set
+    /// Checks if the `TWOLEVEL` flag is set.
+    ///
+    /// When set, this flag indicates two-level symbol namespace binding.
     pub fn flag_twolevel(&self) -> bool {
         (self.flags & 0x0080) != 0
     }
 
-    /// Returns a boolean indicating if the MH_PIE flag is set
+    /// Checks if the `PIE` (Position Independent Executable) flag is set.
+    ///
+    /// When set, the executable is position independent.
     pub fn flag_pie(&self) -> bool {
         (self.flags & 0x200000) != 0
     }
 
-    /// Returns a boolean indicating if the MH_WEAK_DEFINES flag is set
+    /// Checks if the `WEAK_DEFINES` flag is set.
+    ///
+    /// When set, the binary has weak symbol definitions.
     pub fn flag_weak_defines(&self) -> bool {
         (self.flags & 0x8000) != 0
     }
 
-    /// Returns a boolean indicating if the MH_BINDS_TO_WEAK flag is set
+    /// Checks if the `BINDS_TO_WEAK` flag is set.
+    ///
+    /// When set, the binary binds to at least one weak symbol.
     pub fn flag_binds_to_weak(&self) -> bool {
         (self.flags & 0x10000) != 0
     }
 
-    /// Returns a string of all set flags
+    /// Returns a space-separated string of all set flags.
+    ///
+    /// Returns a human-readable list of active flags like "NOUNDEFS DYLDLINK TWOLEVEL",
+    /// or "NONE" if no flags are set.
     pub fn flags_string(&self) -> String {
         let mut flags_set = Vec::new();
 
@@ -214,17 +296,19 @@ impl MachOHeader {
             flags_set.join(" ")
         }
     }
-    /// Determines if the magic number is valid for a 32-bit Mach-O file
+    /// Checks if the magic number indicates a 32-bit Mach-O file.
     fn is_macho_32bit(&self) -> bool {
         matches!(self.magic_number, 0xfeedface | 0xcefaedfe)
     }
 
-    /// Determines if the magic number is valid for a 64-bit Mach-O file
+    /// Checks if the magic number indicates a 64-bit Mach-O file.
     fn is_macho_64bit(&self) -> bool {
         matches!(self.magic_number, 0xfeedfacf | 0xcffaedfe)
     }
 
-    /// Returns the architecture string if valid, or None if invalid
+    /// Returns the architecture string ("32-bit" or "64-bit") if the header is valid.
+    ///
+    /// Returns `None` if the magic number is invalid.
     pub fn architecture(&self) -> Option<&'static str> {
         if self.is_macho_32bit() {
             Some("32-bit")
@@ -235,7 +319,10 @@ impl MachOHeader {
         }
     }
 
-    /// Dumps the Mach-O header information
+    /// Prints the Mach-O header information to standard output.
+    ///
+    /// Displays all header fields in a formatted, human-readable layout.
+    /// Panics if the magic number is invalid (should not happen after successful parsing).
     pub fn dump(&self) {
         let arch = self
             .architecture()

@@ -1,5 +1,6 @@
 use clap::Parser;
 use mor::MachO;
+use std::collections::HashMap;
 
 #[derive(Parser)]
 #[command(name = "mor")]
@@ -8,16 +9,202 @@ struct Args {
     /// File to analyze
     #[arg(value_name = "FILE")]
     filename: String,
+
+    /// Show information: comma-separated list of types (headers, segments, sections)
+    /// Supports aliases: h/head/headers, seg/segments, sec/sections
+    /// Group aliases: all (all types), l (segments + sections, linker-related)
+    #[arg(short, long, value_name = "TYPES")]
+    show: Option<String>,
+}
+
+fn parse_show_types(show_arg: &str) -> Result<Vec<String>, String> {
+    // Map of aliases to canonical dump type names
+    // Aliases can map to single types or groups of types
+    let aliases: HashMap<&str, Vec<&str>> = [
+        // Individual types
+        ("h", vec!["headers"]),
+        ("head", vec!["headers"]),
+        ("headers", vec!["headers"]),
+        ("s", vec!["segments"]),
+        ("seg", vec!["segments"]),
+        ("segments", vec!["segments"]),
+        ("sec", vec!["sections"]),
+        ("section", vec!["sections"]),
+        ("sections", vec!["sections"]),
+        // Groups/aliases for multiple types
+        ("all", vec!["headers", "segments", "sections"]),
+        ("l", vec!["segments", "sections"]), // linker-related
+    ]
+    .iter()
+    .cloned()
+    .collect();
+
+    let mut show_types = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for item in show_arg.split(',') {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+
+        match aliases.get(item) {
+            Some(types) => {
+                for canonical in types {
+                    if seen.insert(*canonical) {
+                        show_types.push(canonical.to_string());
+                    }
+                }
+            }
+            None => {
+                return Err(format!(
+                    "Unknown show type: '{}'. Valid types: headers, segments, sections. Aliases: all, l (linker)",
+                    item
+                ));
+            }
+        }
+    }
+
+    Ok(show_types)
 }
 
 fn main() {
     let args = Args::parse();
 
     match MachO::from_path(&args.filename) {
-        Ok(macho) => macho.dump(),
+        Ok(macho) => {
+            if let Some(show_arg) = &args.show {
+                match parse_show_types(show_arg) {
+                    Ok(show_types) => {
+                        for show_type in show_types {
+                            match show_type.as_str() {
+                                "headers" => macho.dump(),
+                                "segments" => {
+                                    println!("Segments:");
+                                    println!("(segments not yet implemented)");
+                                }
+                                "sections" => {
+                                    println!("Sections:");
+                                    println!("(sections not yet implemented)");
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Error: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
         Err(e) => {
             eprintln!("Error: {}", e);
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_single_individual_types() {
+        assert_eq!(parse_show_types("h").unwrap(), vec!["headers"]);
+        assert_eq!(parse_show_types("s").unwrap(), vec!["segments"]);
+        assert_eq!(parse_show_types("sec").unwrap(), vec!["sections"]);
+    }
+
+    #[test]
+    fn test_single_aliases() {
+        assert_eq!(parse_show_types("headers").unwrap(), vec!["headers"]);
+        assert_eq!(parse_show_types("head").unwrap(), vec!["headers"]);
+        assert_eq!(parse_show_types("segments").unwrap(), vec!["segments"]);
+        assert_eq!(parse_show_types("seg").unwrap(), vec!["segments"]);
+        assert_eq!(parse_show_types("sections").unwrap(), vec!["sections"]);
+        assert_eq!(parse_show_types("section").unwrap(), vec!["sections"]);
+    }
+
+    #[test]
+    fn test_group_aliases() {
+        let all = parse_show_types("all").unwrap();
+        assert_eq!(all.len(), 3);
+        assert!(all.contains(&"headers".to_string()));
+        assert!(all.contains(&"segments".to_string()));
+        assert!(all.contains(&"sections".to_string()));
+
+        let linker = parse_show_types("l").unwrap();
+        assert_eq!(linker.len(), 2);
+        assert!(linker.contains(&"segments".to_string()));
+        assert!(linker.contains(&"sections".to_string()));
+        assert!(!linker.contains(&"headers".to_string()));
+    }
+
+    #[test]
+    fn test_comma_separated() {
+        let result = parse_show_types("h,seg").unwrap();
+        assert_eq!(result.len(), 2);
+        assert!(result.contains(&"headers".to_string()));
+        assert!(result.contains(&"segments".to_string()));
+    }
+
+    #[test]
+    fn test_comma_separated_with_spaces() {
+        let result = parse_show_types("h , seg , sec").unwrap();
+        assert_eq!(result.len(), 3);
+        assert!(result.contains(&"headers".to_string()));
+        assert!(result.contains(&"segments".to_string()));
+        assert!(result.contains(&"sections".to_string()));
+    }
+
+    #[test]
+    fn test_deduplication() {
+        let result = parse_show_types("h,headers,head").unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0], "headers");
+    }
+
+    #[test]
+    fn test_group_alias_deduplication() {
+        let result = parse_show_types("all,h,seg").unwrap();
+        assert_eq!(result.len(), 3);
+        assert!(result.contains(&"headers".to_string()));
+        assert!(result.contains(&"segments".to_string()));
+        assert!(result.contains(&"sections".to_string()));
+    }
+
+    #[test]
+    fn test_empty_string() {
+        assert_eq!(parse_show_types("").unwrap(), vec![] as Vec<String>);
+    }
+
+    #[test]
+    fn test_only_commas() {
+        assert_eq!(parse_show_types(",,,").unwrap(), vec![] as Vec<String>);
+    }
+
+    #[test]
+    fn test_unknown_type_error() {
+        let result = parse_show_types("h,unknown");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("unknown"));
+    }
+
+    #[test]
+    fn test_invalid_single_char() {
+        let result = parse_show_types("x");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_invalid_type_in_group() {
+        let result = parse_show_types("headers,invalid,segments");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_whitespace_only() {
+        assert_eq!(parse_show_types("   ").unwrap(), vec![] as Vec<String>);
     }
 }

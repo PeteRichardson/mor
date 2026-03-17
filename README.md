@@ -1,0 +1,116 @@
+# mor - Mach-O File Analyzer
+
+A Rust library and command-line tool for parsing and analyzing Mach-O binary file headers.
+
+Mach-O is the executable format used by macOS and iOS. This tool provides functionality to inspect the headers and load commands of Mach-O files.
+
+## Features
+
+- Parse Mach-O file headers
+- Display header information (magic number, CPU type, architecture, file type)
+- List file flags with human-readable descriptions
+- Show segments and sections (segments coming soon)
+- Flexible output control with easy-to-use aliases
+
+## Building
+
+```bash
+cargo build --release
+```
+
+## Usage
+
+### As a Library
+
+```rust
+use mor::MachO;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let macho = MachO::from_path("/usr/bin/ls")?;
+    macho.dump();
+    Ok(())
+}
+```
+
+### As a Command-Line Tool
+
+The `mor` example provides a command-line interface:
+
+```bash
+cargo run --example mor -- /usr/bin/ls --show headers
+```
+
+#### Options
+
+- `-s, --show <TYPES>` - Comma-separated list of information types to display
+
+#### Show Types and Aliases
+
+| Type | Aliases | Description |
+|------|---------|-------------|
+| headers | `h`, `head`, `headers` | Display the Mach-O header information |
+| segments | `s`, `seg`, `segments` | Display load segments (coming soon) |
+| sections | `sec`, `section`, `sections` | Display sections (coming soon) |
+
+#### Group Aliases
+
+| Alias | Expands To | Description |
+|-------|-----------|-------------|
+| `all` | headers, segments, sections | Show all available information |
+| `l` | segments, sections | Show linker-related information |
+
+#### Examples
+
+```bash
+# Show header information
+cargo run --example mor -- /bin/ls --show headers
+cargo run --example mor -- /bin/ls -s h
+
+# Show all information
+cargo run --example mor -- /bin/ls -s all
+
+# Show linker-related info (segments and sections)
+cargo run --example mor -- /bin/ls -s l
+
+# Combine multiple types
+cargo run --example mor -- /bin/ls -s headers,segments
+```
+
+## Architecture
+
+The project consists of:
+
+- **`src/lib.rs`** - Main library interface exposing `MachO` struct
+- **`src/macho_header.rs`** - Low-level header parsing and field accessors
+- **`examples/mor.rs`** - Command-line interface with argument parsing
+
+## Mach-O Header Structure
+
+The Mach-O header is a fixed 32-byte structure containing:
+
+- **magic_number** - Identifies file format and byte order
+- **cpu_type** - CPU architecture (e.g., x86_64, ARM64)
+- **cpu_subtype** - Specific CPU variant
+- **file_type** - Type of binary (executable, library, object file, etc.)
+- **n_cmds** - Number of load commands following the header
+- **size_of_cmds** - Total size of load commands in bytes
+- **flags** - Binary flags affecting execution behavior
+- **reserved** - Reserved field (64-bit headers only)
+
+## Testing
+
+Run the test suite:
+
+```bash
+cargo test
+```
+
+Run example-specific tests:
+
+```bash
+cargo test --example mor
+```
+
+## License
+
+(Add license information here)
