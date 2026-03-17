@@ -13,6 +13,7 @@ struct Args {
     /// Show information: comma-separated list of types (headers, segments, sections)
     /// Supports aliases: h/head/headers, seg/segments, sec/sections
     /// Group aliases: all (all types), l (segments + sections, linker-related)
+    /// Defaults to "all" if not specified
     #[arg(short, long, value_name = "TYPES")]
     show: Option<String>,
 
@@ -117,28 +118,29 @@ fn main() {
 
     match MachO::from_path_with_arch(&args.filename, cpu_type) {
         Ok(macho) => {
-            if let Some(show_arg) = &args.show {
-                match parse_show_types(show_arg) {
-                    Ok(show_types) => {
-                        for show_type in show_types {
-                            match show_type.as_str() {
-                                "headers" => macho.dump(),
-                                "segments" => {
-                                    println!("Segments:");
-                                    println!("(segments not yet implemented)");
-                                }
-                                "sections" => {
-                                    println!("Sections:");
-                                    println!("(sections not yet implemented)");
-                                }
-                                _ => {}
+            // Default to showing all types if nothing is specified
+            let show_arg = args.show.as_deref().unwrap_or("all");
+
+            match parse_show_types(show_arg) {
+                Ok(show_types) => {
+                    for show_type in show_types {
+                        match show_type.as_str() {
+                            "headers" => macho.dump(),
+                            "segments" => {
+                                println!("Segments:");
+                                println!("(segments not yet implemented)");
                             }
+                            "sections" => {
+                                println!("Sections:");
+                                println!("(sections not yet implemented)");
+                            }
+                            _ => {}
                         }
                     }
-                    Err(e) => {
-                        eprintln!("Error: {}", e);
-                        std::process::exit(1);
-                    }
+                }
+                Err(e) => {
+                    eprintln!("Error: {}", e);
+                    std::process::exit(1);
                 }
             }
         }
