@@ -1,5 +1,5 @@
 use clap::Parser;
-use mor::MachO;
+use mor::{CpuType, MachO};
 use std::collections::HashMap;
 
 #[derive(Parser)]
@@ -15,6 +15,12 @@ struct Args {
     /// Group aliases: all (all types), l (segments + sections, linker-related)
     #[arg(short, long, value_name = "TYPES")]
     show: Option<String>,
+
+    /// Architecture to extract from universal binary (x86_64, arm64, etc.)
+    /// Can also be set via ARCH environment variable
+    /// Defaults to the current machine's architecture (e.g., arm64 on Apple Silicon)
+    #[arg(long, value_name = "ARCH")]
+    arch: Option<String>,
 }
 
 fn parse_show_types(show_arg: &str) -> Result<Vec<String>, String> {
@@ -68,10 +74,48 @@ fn parse_show_types(show_arg: &str) -> Result<Vec<String>, String> {
     Ok(show_types)
 }
 
-fn main() {
-    let args = Args::parse();
+fn get_current_machine_arch() -> Option<CpuType> {
+    // Map the compile-time target architecture to CpuType
+    match std::env::consts::ARCH {
+        "aarch64" => Some(CpuType::Arm64),
+        "x86_64" => Some(CpuType::X86_64),
+        "arm" => Some(CpuType::Arm),
+        "x86" => Some(CpuType::X86),
+        "powerpc" => Some(CpuType::PowerPC),
+        "powerpc64" => Some(CpuType::PowerPC64),
+        _ => None,
+    }
+}
 
-    match MachO::from_path(&args.filename) {
+fn main() {
+    let mut args = Args::parse();
+
+    // Check ARCH environment variable if --arch not specified
+    if args.arch.is_none() {
+        if let Ok(env_arch) = std::env::var("ARCH") {
+            args.arch = Some(env_arch);
+        }
+    }
+
+    // Parse the architecture, defaulting to the current machine's architecture
+    let cpu_type = match &args.arch {
+        Some(arch_str) => match CpuType::from_str(arch_str) {
+            Some(cpu) => Some(cpu),
+            None => {
+                eprintln!(
+                    "Error: Unknown architecture '{}'. Valid options: x86_64, arm64, arm, powerpc, powerpc64",
+                    arch_str
+                );
+                std::process::exit(1);
+            }
+        },
+        None => {
+            // Default to the current machine's architecture for universal binaries
+            get_current_machine_arch()
+        }
+    };
+
+    match MachO::from_path_with_arch(&args.filename, cpu_type) {
         Ok(macho) => {
             if let Some(show_arg) = &args.show {
                 match parse_show_types(show_arg) {

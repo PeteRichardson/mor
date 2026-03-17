@@ -198,10 +198,10 @@ fn test_file_type_names() {
     let object = MachOHeader::new(0xfeedface, 0x00000007, 0, 0x01, 0, 0, 0, 0);
     assert_eq!(object.file_type_name(), "MH_OBJECT");
 
-    let exe = MachOHeader::new(0xfeedfacf, 0x00000012, 0, 0x02, 0, 0, 0, 0);
+    let exe = MachOHeader::new(0xfeedfacf, 0x01000007, 0, 0x02, 0, 0, 0, 0);
     assert_eq!(exe.file_type_name(), "MH_EXECUTE");
 
-    let dylib = MachOHeader::new(0xfeedfacf, 0x00000012, 0, 0x06, 0, 0, 0, 0);
+    let dylib = MachOHeader::new(0xfeedfacf, 0x01000007, 0, 0x06, 0, 0, 0, 0);
     assert_eq!(dylib.file_type_name(), "MH_DYLIB");
 
     let unknown = MachOHeader::new(0xfeedface, 0x00000007, 0, 0xff, 0, 0, 0, 0);
@@ -213,7 +213,7 @@ fn test_cpu_type_names() {
     let i386 = MachOHeader::new(0xfeedface, 0x00000007, 0, 0, 0, 0, 0, 0);
     assert_eq!(i386.cpu_type_name(), "i386");
 
-    let x86_64 = MachOHeader::new(0xfeedfacf, 0x00000012, 0, 0, 0, 0, 0, 0);
+    let x86_64 = MachOHeader::new(0xfeedfacf, 0x01000007, 0, 0, 0, 0, 0, 0);
     assert_eq!(x86_64.cpu_type_name(), "x86_64");
 
     let arm = MachOHeader::new(0xfeedface, 0x0000000c, 0, 0, 0, 0, 0, 0);

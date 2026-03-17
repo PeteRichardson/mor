@@ -138,9 +138,11 @@ impl MachOHeader {
         match self.cpu_type {
             0x00000006 => "PowerPC",
             0x00000007 => "i386",
-            0x00000012 => "x86_64",
+            0x01000007 => "x86_64",
             0x0000000c => "ARM",
             0x0100000c => "ARM64",
+            0x00000012 => "PowerPC",
+            0x01000012 => "PowerPC64",
             _ => "Unknown",
         }
     }
@@ -183,7 +185,7 @@ impl MachOHeader {
                     _ => "Unknown",
                 }
             }
-            0x00000012 => {
+            0x01000007 => {
                 // x86_64 subtypes
                 match self.cpu_subtype & 0xffffff {
                     0x00000000 => "All",
@@ -198,6 +200,13 @@ impl MachOHeader {
                     0x00000003 => "i486",
                     0x00000004 => "i486SX",
                     0x00000005 => "Pentium",
+                    _ => "Unknown",
+                }
+            }
+            0x00000006 | 0x01000012 => {
+                // PowerPC subtypes
+                match self.cpu_subtype & 0xffffff {
+                    0x00000000 => "All",
                     _ => "Unknown",
                 }
             }
@@ -400,8 +409,22 @@ mod tests {
 
     #[test]
     fn test_cpu_type_x86_64() {
-        let header = MachOHeader::new(0xfeedfacf, 0x00000012, 0, 0, 0, 0, 0, 0);
+        let header = MachOHeader::new(0xfeedfacf, 0x01000007, 0, 0, 0, 0, 0, 0);
         assert_eq!(header.cpu_type_name(), "x86_64");
+    }
+
+    #[test]
+    fn test_cpu_type_x86_64_subtype() {
+        let header = MachOHeader::new(0xfeedfacf, 0x01000007, 0x00000000, 0x02, 0, 0, 0, 0);
+        assert_eq!(header.cpu_type_name(), "x86_64");
+        assert_eq!(header.cpu_subtype_name(), "All");
+    }
+
+    #[test]
+    fn test_cpu_type_x86_64_haswell() {
+        let header = MachOHeader::new(0xfeedfacf, 0x01000007, 0x00000003, 0x02, 0, 0, 0, 0);
+        assert_eq!(header.cpu_type_name(), "x86_64");
+        assert_eq!(header.cpu_subtype_name(), "Haswell");
     }
 
     #[test]
@@ -430,13 +453,13 @@ mod tests {
 
     #[test]
     fn test_file_type_execute() {
-        let header = MachOHeader::new(0xfeedfacf, 0x00000012, 0, 0x02, 0, 0, 0, 0);
+        let header = MachOHeader::new(0xfeedfacf, 0x01000007, 0, 0x02, 0, 0, 0, 0);
         assert_eq!(header.file_type_name(), "MH_EXECUTE");
     }
 
     #[test]
     fn test_file_type_dylib() {
-        let header = MachOHeader::new(0xfeedfacf, 0x00000012, 0, 0x06, 0, 0, 0, 0);
+        let header = MachOHeader::new(0xfeedfacf, 0x01000007, 0, 0x06, 0, 0, 0, 0);
         assert_eq!(header.file_type_name(), "MH_DYLIB");
     }
 

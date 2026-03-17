@@ -29,9 +29,47 @@
 mod macho_header;
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 
 pub use macho_header::MachOHeader;
+
+/// CPU type constants for architecture matching
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CpuType {
+    X86 = 0x00000007,
+    X86_64 = 0x01000007,
+    Arm = 0x0000000c,
+    Arm64 = 0x0100000c,
+    PowerPC = 0x00000012,
+    PowerPC64 = 0x01000012,
+}
+
+impl CpuType {
+    /// Parse a CPU type from a string (case-insensitive)
+    /// e.g., "x86_64", "arm64", "arm", "powerpc"
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.to_lowercase().as_str() {
+            "x86" => Some(CpuType::X86),
+            "x86_64" | "x86-64" | "amd64" => Some(CpuType::X86_64),
+            "arm" => Some(CpuType::Arm),
+            "arm64" | "aarch64" => Some(CpuType::Arm64),
+            "powerpc" | "ppc" => Some(CpuType::PowerPC),
+            "powerpc64" | "ppc64" => Some(CpuType::PowerPC64),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            CpuType::X86 => "x86",
+            CpuType::X86_64 => "x86_64",
+            CpuType::Arm => "arm",
+            CpuType::Arm64 => "arm64",
+            CpuType::PowerPC => "powerpc",
+            CpuType::PowerPC64 => "powerpc64",
+        }
+    }
+}
 
 /// Represents a parsed Mach-O binary file.
 ///
@@ -46,28 +84,87 @@ pub struct MachO {
 impl MachO {
     /// Parses a Mach-O file from the specified file path.
     ///
-    /// Reads the first 32 bytes of the file to extract the Mach-O header and validates
-    /// that it contains a valid Mach-O magic number (supporting both 32-bit and 64-bit,
-    /// and both big-endian and little-endian formats).
+    /// Automatically handles universal (fat) binaries by selecting the requested architecture.
+    /// If no architecture is specified, uses the first architecture in the universal binary
+    /// or fails if an architecture other than the first is needed.
     ///
     /// # Arguments
     ///
     /// * `path` - The file path to read the Mach-O header from
+    /// * `arch` - Optional architecture to extract from a universal binary
     ///
     /// # Returns
     ///
     /// * `Ok(MachO)` - Successfully parsed Mach-O header
     /// * `Err` - If the file cannot be read, is too small, or contains an invalid magic number
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # use mor::MachO;
-    /// let macho = MachO::from_path("/bin/ls")?;
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn from_path(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn from_path_with_arch(
+        path: &str,
+        arch: Option<CpuType>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut file = File::open(path)?;
+        let mut header_buffer = [0u8; 4];
+        file.read_exact(&mut header_buffer)?;
+
+        let first_magic = u32::from_be_bytes(header_buffer);
+
+        // Check if it's a universal binary
+        if first_magic == 0xcafebabe || first_magic == 0xbebafeca {
+            // Read number of architectures
+            let mut nfat_arch_buf = [0u8; 4];
+            file.read_exact(&mut nfat_arch_buf)?;
+            let nfat_arch = u32::from_be_bytes(nfat_arch_buf) as usize;
+
+            // Find the requested architecture
+            let mut offset = None;
+            for i in 0..nfat_arch {
+                let mut arch_header = [0u8; 20];
+                file.read_exact(&mut arch_header)?;
+
+                let cpu_type = u32::from_be_bytes([
+                    arch_header[0],
+                    arch_header[1],
+                    arch_header[2],
+                    arch_header[3],
+                ]);
+                let arch_offset = u32::from_be_bytes([
+                    arch_header[8],
+                    arch_header[9],
+                    arch_header[10],
+                    arch_header[11],
+                ]) as u64;
+
+                // If no specific architecture requested, use the first one
+                if arch.is_none() && i == 0 {
+                    offset = Some(arch_offset);
+                    break;
+                }
+
+                // If a specific architecture is requested, find it
+                if let Some(requested_arch) = arch {
+                    if cpu_type == requested_arch as u32 {
+                        offset = Some(arch_offset);
+                        break;
+                    }
+                }
+            }
+
+            let offset = match offset {
+                Some(o) => o,
+                None => {
+                    return Err(
+                        format!("Architecture {:?} not found in universal binary", arch).into(),
+                    );
+                }
+            };
+
+            // Seek to the offset and read the Mach-O header
+            file.seek(SeekFrom::Start(offset))?;
+        } else {
+            // Single architecture binary, reset to the beginning
+            file.seek(SeekFrom::Start(0))?;
+        }
+
+        // Read the Mach-O header
         let mut buffer = [0u8; 32];
         file.read_exact(&mut buffer)?;
 
@@ -97,6 +194,14 @@ impl MachO {
         }
 
         Ok(MachO { header })
+    }
+
+    /// Parses a Mach-O file from the specified file path.
+    ///
+    /// For universal binaries, uses the first architecture.
+    /// Use `from_path_with_arch` to specify a particular architecture.
+    pub fn from_path(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::from_path_with_arch(path, None)
     }
 
     /// Prints the parsed Mach-O header information to standard output.

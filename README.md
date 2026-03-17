@@ -43,6 +43,8 @@ cargo run --example mor -- /usr/bin/ls --show headers
 #### Options
 
 - `-s, --show <TYPES>` - Comma-separated list of information types to display
+- `--arch <ARCH>` - Architecture to extract from universal binary (e.g., x86_64, arm64)
+  - Can also be set via the `ARCH` environment variable
 
 #### Show Types and Aliases
 
@@ -72,7 +74,41 @@ cargo run --example mor -- /bin/ls -s all
 # Show linker-related info (segments and sections)
 cargo run --example mor -- /bin/ls -s l
 
-# Combine multiple types
+
+# Extract specific architecture from universal binary
+cargo run --example mor -- /usr/local/bin/some_universal_binary --arch arm64
+cargo run --example mor -- /usr/local/bin/some_universal_binary --arch x86_64
+
+# Use ARCH environment variable
+ARCH=arm64 cargo run --example mor -- /usr/local/bin/some_universal_binary --show headers
+```
+
+## Universal Binary Support
+
+The tool automatically detects and handles universal (fat) binaries containing multiple architectures. When analyzing a universal binary:
+
+- **By default**, it uses the architecture of the current machine (e.g., ARM64 on Apple Silicon, x86_64 on Intel)
+- You can override this with the `--arch` command-line flag or `ARCH` environment variable
+
+### Specifying Architecture
+
+```bash
+# Use current machine's architecture (default)
+cargo run --example mor -- /usr/local/bin/some_universal_binary --show headers
+
+# Override with specific architecture
+cargo run --example mor -- /usr/local/bin/some_universal_binary --arch x86_64
+cargo run --example mor -- /usr/local/bin/some_universal_binary --arch arm64
+
+# Use ARCH environment variable
+ARCH=arm64 cargo run --example mor -- /usr/local/bin/some_universal_binary --show headers
+```
+
+### Supported Architectures
+
+- `x86`, `amd64`, `x86_64`, `x86-64` - Intel/AMD 32-bit or 64-bit
+- `arm`, `aarch64`, `arm64` - ARM 32-bit or 64-bit
+- `powerpc`, `ppc`, `powerpc64`, `ppc64` - PowerPCombine multiple types
 cargo run --example mor -- /bin/ls -s headers,segments
 ```
 
