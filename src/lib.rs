@@ -26,11 +26,14 @@
 //! The header specifies `n_cmds` (number of load commands) and `size_of_cmds` (total bytes),
 //! allowing the parser to read all load commands that follow immediately after the header.
 
+mod load_commands;
 mod macho_header;
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
+pub use load_commands::SegmentCommand64;
+pub use load_commands::lc_name;
 pub use macho_header::MachOHeader;
 
 /// CPU type constants for architecture matching
@@ -215,5 +218,100 @@ impl MachO {
     /// - Flags with human-readable names
     pub fn dump(&self) {
         self.header.dump();
+    }
+
+    /// Dumps load command information for the Mach-O file.
+    ///
+    /// Currently supports:
+    /// - LC_SEGMENT_64 (0x19): 64-bit segments
+    ///
+    /// Other load commands are displayed as "Unknown load command".
+    pub fn dump_commands(&self, path: &str) -> std::io::Result<()> {
+        let mut file = File::open(path)?;
+
+        // Seek past the universal header if present
+        let mut header_buffer = [0u8; 4];
+        file.read_exact(&mut header_buffer)?;
+        let first_magic = u32::from_be_bytes(header_buffer);
+
+        let mut mach_o_offset = 0u64;
+
+        // Check if it's a universal binary
+        if first_magic == 0xcafebabe || first_magic == 0xbebafeca {
+            // For now, just use the first architecture
+            let mut nfat_arch_buf = [0u8; 4];
+            file.read_exact(&mut nfat_arch_buf)?;
+            let nfat_arch = u32::from_be_bytes(nfat_arch_buf) as usize;
+
+            if nfat_arch > 0 {
+                let mut arch_header = [0u8; 20];
+                file.read_exact(&mut arch_header)?;
+                mach_o_offset = u32::from_be_bytes([
+                    arch_header[8],
+                    arch_header[9],
+                    arch_header[10],
+                    arch_header[11],
+                ]) as u64;
+            }
+        }
+
+        // Seek to Mach-O header
+        file.seek(SeekFrom::Start(mach_o_offset))?;
+
+        // Read Mach-O header
+        let mut buffer = [0u8; 32];
+        file.read_exact(&mut buffer)?;
+
+        let n_cmds = u32::from_le_bytes([buffer[16], buffer[17], buffer[18], buffer[19]]);
+
+        // Position after the header is where load commands begin
+        let load_commands_start = mach_o_offset + 32;
+        file.seek(SeekFrom::Start(load_commands_start))?;
+
+        // Parse and display load commands
+        for _ in 0..n_cmds {
+            // Read command type and size
+            let mut cmd_buf = [0u8; 8];
+            file.read_exact(&mut cmd_buf)?;
+
+            let cmd = u32::from_le_bytes([cmd_buf[0], cmd_buf[1], cmd_buf[2], cmd_buf[3]]);
+            let cmdsize = u32::from_le_bytes([cmd_buf[4], cmd_buf[5], cmd_buf[6], cmd_buf[7]]);
+
+            // Process based on command type
+            match cmd {
+                0x19 => {
+                    // LC_SEGMENT_64
+                    // Read the rest of the segment command
+                    let remaining = cmdsize - 8; // Already read 8 bytes (cmd + cmdsize)
+                    let mut segment_data = vec![0u8; remaining as usize];
+                    file.read_exact(&mut segment_data)?;
+
+                    // Create a reader for the segment data
+                    let mut cursor = std::io::Cursor::new(segment_data);
+                    match SegmentCommand64::from_reader(&mut cursor) {
+                        Ok(segment) => {
+                            segment.dump();
+                        }
+                        Err(_) => {
+                            println!("{} (0x{:x})", load_commands::lc_name(cmd), cmd);
+                        }
+                    }
+                }
+                _ => {
+                    // Unhandled load command - skip to next one
+                    let remaining = cmdsize - 8; // Already read 8 bytes
+                    let mut skip_buf = vec![0u8; remaining as usize];
+                    file.read_exact(&mut skip_buf)?;
+                    println!(
+                        "{} (0x{:x}, size: {})",
+                        load_commands::lc_name(cmd),
+                        cmd,
+                        cmdsize
+                    );
+                }
+            }
+        }
+
+        Ok(())
     }
 }

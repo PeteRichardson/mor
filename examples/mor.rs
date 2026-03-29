@@ -10,9 +10,9 @@ struct Args {
     #[arg(value_name = "FILE")]
     filename: String,
 
-    /// Show information: comma-separated list of types (headers, segments, sections)
-    /// Supports aliases: h/head/headers, seg/segments, sec/sections
-    /// Group aliases: all (all types), l (segments + sections, linker-related)
+    /// Show information: comma-separated list of types (headers, commands, segments, sections)
+    /// Supports aliases: h/head/headers, c/cmd/cmds/commands, seg/segments, sec/sections
+    /// Group aliases: all (all types), l (commands + segments + sections, linker-related)
     /// Defaults to "all" if not specified
     #[arg(short, long, value_name = "TYPES")]
     show: Option<String>,
@@ -32,6 +32,10 @@ fn parse_show_types(show_arg: &str) -> Result<Vec<String>, String> {
         ("h", vec!["headers"]),
         ("head", vec!["headers"]),
         ("headers", vec!["headers"]),
+        ("c", vec!["commands"]),
+        ("cmd", vec!["commands"]),
+        ("cmds", vec!["commands"]),
+        ("commands", vec!["commands"]),
         ("s", vec!["segments"]),
         ("seg", vec!["segments"]),
         ("segments", vec!["segments"]),
@@ -39,8 +43,8 @@ fn parse_show_types(show_arg: &str) -> Result<Vec<String>, String> {
         ("section", vec!["sections"]),
         ("sections", vec!["sections"]),
         // Groups/aliases for multiple types
-        ("all", vec!["headers", "segments", "sections"]),
-        ("l", vec!["segments", "sections"]), // linker-related
+        ("all", vec!["headers", "commands", "segments", "sections"]),
+        ("l", vec!["commands", "segments", "sections"]), // linker-related
     ]
     .iter()
     .cloned()
@@ -65,7 +69,7 @@ fn parse_show_types(show_arg: &str) -> Result<Vec<String>, String> {
             }
             None => {
                 return Err(format!(
-                    "Unknown show type: '{}'. Valid types: headers, segments, sections. Aliases: all, l (linker)",
+                    "Unknown show type: '{}'. Valid types: headers, commands, segments, sections. Aliases: all, l (linker)",
                     item
                 ));
             }
@@ -126,6 +130,11 @@ fn main() {
                     for show_type in show_types {
                         match show_type.as_str() {
                             "headers" => macho.dump(),
+                            "commands" => {
+                                if let Err(e) = macho.dump_commands(&args.filename) {
+                                    eprintln!("Error reading load commands: {}", e);
+                                }
+                            }
                             "segments" => {
                                 println!("Segments:");
                                 println!("(segments not yet implemented)");

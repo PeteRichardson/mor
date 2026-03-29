@@ -9,7 +9,8 @@ Mach-O is the executable format used by macOS and iOS. This tool provides functi
 - Parse Mach-O file headers
 - Display header information (magic number, CPU type, architecture, file type)
 - List file flags with human-readable descriptions
-- Show segments and sections (segments coming soon)
+- List all load commands with canonical LC names (e.g. `LC_MAIN`, `LC_LOAD_DYLIB`)
+- Show segments with VM address, size, file offset, and protection flags
 - Flexible output control with easy-to-use aliases
 
 ## Building
@@ -50,37 +51,41 @@ cargo run --example mor -- /usr/bin/ls --show headers
 
 | Type | Aliases | Description |
 |------|---------|-------------|
-| headers | `h`, `head`, `headers` | Display the Mach-O header information |
-| segments | `s`, `seg`, `segments` | Display load segments (coming soon) |
-| sections | `sec`, `section`, `sections` | Display sections (coming soon) |
+| `headers` | `h`, `head`, `headers` | Display the Mach-O header information |
+| `commands` | `c`, `cmd`, `cmds`, `commands` | List all load commands with their LC names |
+| `segments` | `s`, `seg`, `segments` | Display LC_SEGMENT_64 load commands |
+| `sections` | `sec`, `section`, `sections` | Display sections (coming soon) |
 
 #### Group Aliases
 
 | Alias | Expands To | Description |
 |-------|-----------|-------------|
-| `all` | headers, segments, sections | Show all available information |
-| `l` | segments, sections | Show linker-related information |
+| `all` | headers, commands, segments, sections | Show all available information |
+| `l` | commands, segments, sections | Show linker-related information |
 
 #### Examples
 
 ```bash
 # Show header information
-cargo run --example mor -- /bin/ls --show headers
-cargo run --example mor -- /bin/ls -s h
+cargo run --example mor -- /path/to/binary --show headers
+cargo run --example mor -- /path/to/binary -s h
+
+# List all load commands with LC names
+cargo run --example mor -- /path/to/binary --show commands
+cargo run --example mor -- /path/to/binary -s c
 
 # Show all information
-cargo run --example mor -- /bin/ls -s all
+cargo run --example mor -- /path/to/binary -s all
 
-# Show linker-related info (segments and sections)
-cargo run --example mor -- /bin/ls -s l
-
+# Show linker-related info (commands, segments, and sections)
+cargo run --example mor -- /path/to/binary -s l
 
 # Extract specific architecture from universal binary
-cargo run --example mor -- /usr/local/bin/some_universal_binary --arch arm64
-cargo run --example mor -- /usr/local/bin/some_universal_binary --arch x86_64
+cargo run --example mor -- /path/to/universal_binary --arch arm64
+cargo run --example mor -- /path/to/universal_binary --arch x86_64
 
 # Use ARCH environment variable
-ARCH=arm64 cargo run --example mor -- /usr/local/bin/some_universal_binary --show headers
+ARCH=arm64 cargo run --example mor -- /path/to/universal_binary --show headers
 ```
 
 ## Universal Binary Support
@@ -116,8 +121,9 @@ cargo run --example mor -- /bin/ls -s headers,segments
 
 The project consists of:
 
-- **`src/lib.rs`** - Main library interface exposing `MachO` struct
+- **`src/lib.rs`** - Main library interface exposing `MachO` and `lc_name`
 - **`src/macho_header.rs`** - Low-level header parsing and field accessors
+- **`src/load_commands/`** - Load command parsing (`LC_SEGMENT_64`) and the `lc_name` lookup table
 - **`examples/mor.rs`** - Command-line interface with argument parsing
 
 ## Mach-O Header Structure

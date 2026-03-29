@@ -1,4 +1,4 @@
-use mor::{MachO, MachOHeader};
+use mor::{MachO, MachOHeader, lc_name};
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -247,4 +247,41 @@ fn test_flags_string_output() {
         flags_str,
         "NOUNDEFS DYLDLINK TWOLEVEL WEAK_DEFINES BINDS_TO_WEAK PIE"
     );
+}
+
+#[test]
+fn test_lc_name_plain_values() {
+    assert_eq!(lc_name(0x01), "LC_SEGMENT");
+    assert_eq!(lc_name(0x02), "LC_SYMTAB");
+    assert_eq!(lc_name(0x0b), "LC_DYSYMTAB");
+    assert_eq!(lc_name(0x0c), "LC_LOAD_DYLIB");
+    assert_eq!(lc_name(0x0d), "LC_ID_DYLIB");
+    assert_eq!(lc_name(0x0e), "LC_LOAD_DYLINKER");
+    assert_eq!(lc_name(0x19), "LC_SEGMENT_64");
+    assert_eq!(lc_name(0x1b), "LC_UUID");
+    assert_eq!(lc_name(0x1d), "LC_CODE_SIGNATURE");
+    assert_eq!(lc_name(0x26), "LC_FUNCTION_STARTS");
+    assert_eq!(lc_name(0x29), "LC_DATA_IN_CODE");
+    assert_eq!(lc_name(0x2a), "LC_SOURCE_VERSION");
+    assert_eq!(lc_name(0x32), "LC_BUILD_VERSION");
+}
+
+#[test]
+fn test_lc_name_req_dyld_values() {
+    // Commands with LC_REQ_DYLD (0x80000000) baked in
+    assert_eq!(lc_name(0x80000018), "LC_LOAD_WEAK_DYLIB");
+    assert_eq!(lc_name(0x8000001c), "LC_RPATH");
+    assert_eq!(lc_name(0x8000001f), "LC_REEXPORT_DYLIB");
+    assert_eq!(lc_name(0x80000022), "LC_DYLD_INFO_ONLY");
+    assert_eq!(lc_name(0x80000028), "LC_MAIN");
+    assert_eq!(lc_name(0x80000033), "LC_DYLD_EXPORTS_TRIE");
+    assert_eq!(lc_name(0x80000034), "LC_DYLD_CHAINED_FIXUPS");
+    assert_eq!(lc_name(0x80000035), "LC_FILESET_ENTRY");
+}
+
+#[test]
+fn test_lc_name_unknown() {
+    assert_eq!(lc_name(0x00), "LC_UNKNOWN");
+    assert_eq!(lc_name(0xff), "LC_UNKNOWN");
+    assert_eq!(lc_name(0xdeadbeef), "LC_UNKNOWN");
 }
