@@ -32,6 +32,7 @@ mod macho_header;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
+pub use load_commands::LC_COMMANDS;
 pub use load_commands::SegmentCommand64;
 pub use load_commands::lc_name;
 pub use macho_header::MachOHeader;
