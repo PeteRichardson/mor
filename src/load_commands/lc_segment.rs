@@ -2,6 +2,9 @@
 
 use std::io::Read;
 
+use crate::traits::{MachOEnumerable, ParsableItem};
+use crate::CpuType;
+
 /// Represents an LC_SEGMENT_64 load command
 #[derive(Debug)]
 pub struct SegmentCommand64 {
@@ -89,5 +92,41 @@ impl SegmentCommand64 {
         if self.flags != 0 {
             println!("  Flags:             0x{:x}", self.flags);
         }
+    }
+}
+
+impl ParsableItem for SegmentCommand64 {
+    fn summary(&self) -> String {
+        format!(
+            "{:<16} 0x{:x}..+0x{:x}  {}",
+            self.segment_name,
+            self.vm_address,
+            self.vm_size,
+            Self::format_protection(self.max_protection),
+        )
+    }
+
+    fn detail(&self) {
+        self.dump();
+    }
+}
+
+impl MachOEnumerable for SegmentCommand64 {
+    fn enumerate(
+        path: &str,
+        arch: Option<CpuType>,
+    ) -> Result<Vec<(usize, Self)>, Box<dyn std::error::Error>> {
+        use crate::load_commands::load_command::LoadCommand;
+
+        let all_commands = LoadCommand::enumerate(path, arch)?;
+        let mut segments = Vec::new();
+        let mut seg_index = 0;
+        for (_cmd_index, lc) in all_commands {
+            if let LoadCommand::Segment64(seg) = lc {
+                segments.push((seg_index, seg));
+                seg_index += 1;
+            }
+        }
+        Ok(segments)
     }
 }

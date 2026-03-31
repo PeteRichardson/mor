@@ -1,6 +1,6 @@
 # mor — Design Document
 
-*Last updated: 2026-03-30*
+*Last updated: 2026-03-31*
 
 ---
 
@@ -35,31 +35,41 @@ Parsing is done by hand — reading raw bytes from a `File` and interpreting the
 **`MachO` (src/lib.rs)**  
 The top-level public struct and the primary entry point for library consumers. It wraps a `MachOHeader` and provides two parsing constructors: `from_path` (picks the first architecture in a fat binary) and `from_path_with_arch` (selects a specific `CpuType`). Fat binary detection reads the first 4 bytes as a big-endian magic to check for `0xcafebabe`/`0xbebafeca`, then iterates the fat architecture headers to find the matching offset before seeking to and reading the Mach-O header proper.
 
-`MachO` also holds the path-dependent method `dump_commands`, which re-opens the file to stream through load commands. This separation exists because the initial parsing only reads the 32-byte header; load commands are parsed on demand.
+The standalone function `macho_slice_offset(path, arch)` encapsulates the fat binary navigation logic and is used by all `MachOEnumerable` implementations as a shared foundation.
 
 **`MachOHeader` (src/macho_header.rs)**  
 Holds the 8 fixed header fields as `u32` values and provides human-readable accessors for each. CPU type/subtype mappings, file type names, and individual flag predicates (`flag_pie`, `flag_noundefs`, etc.) are implemented as `match` statements against known constants sourced from Apple's `mach-o/loader.h`. The `dump()` method formats all fields into a single `println!` for display.
 
+**Traits (src/traits.rs)**  
+Two traits define the display and enumeration contracts:
+- `ParsableItem` — `summary(&self) -> String` (one-line for `list`) and `detail(&self)` (full output for `dump`)
+- `MachOEnumerable: Sized` — `enumerate(path, arch) -> Result<Vec<(usize, Self)>>` constructs typed items from a binary file
+
+All parsable Mach-O types implement both traits, making them self-contained: each type knows how to enumerate itself from a file and render as summary or detail.
+
+**`LoadCommand` enum (src/load_commands/load_command.rs)**  
+A typed enum with three variants: `Segment64(SegmentCommand64)`, `LoadDylib { path, timestamp, current_version, compat_version }`, and `Unknown { cmd, cmdsize }`. The `cmd_id()` method returns the raw command ID, and `name()` delegates to `lc_name(self.cmd_id())` for all variants — `lc_name` remains the single source of truth for ID→name mapping. Its `MachOEnumerable` implementation parses all load commands from a file, matching `cmd` values to build the appropriate variant.
+
 **`load_commands` module (src/load_commands/)**  
-Two sub-parts:
-- `lc_name(cmd: u32)` — A pure lookup function mapping raw load command IDs to their canonical string names (e.g. `0x80000028` → `"LC_MAIN"`). Covers all command IDs from XNU's `loader.h`, including dyld-required commands that have the high bit set.
-- `SegmentCommand64` (lc_segment.rs) — Parses the body of an `LC_SEGMENT_64` command from a `Read` stream (16-byte segment name + five 64-bit fields + four 32-bit fields) and provides a `dump()` that prints segment name, VM address/size, file offset/size, max/initial protection formatted as `rwx` strings, section count, and flags.
+Three sub-parts:
+- `lc_name(cmd: u32)` — A pure lookup via binary search on a sorted `const` slice (`LC_COMMANDS` in `lc_table.rs`) mapping raw load command IDs to their canonical string names (e.g. `0x80000028` → `"LC_MAIN"`). Covers all command IDs from XNU's `loader.h`, including dyld-required commands that have the high bit set.
+- `LoadCommand` (load_command.rs) — Typed enum described above.
+- `SegmentCommand64` (lc_segment.rs) — Parses the body of an `LC_SEGMENT_64` command from a `Read` stream (16-byte segment name + five 64-bit fields + four 32-bit fields) and provides a `dump()` that prints segment name, VM address/size, file offset/size, max/initial protection formatted as `rwx` strings, section count, and flags. Its `MachOEnumerable` implementation delegates to `LoadCommand::enumerate` and filters for `Segment64` variants.
 
 **`CpuType` enum (src/lib.rs)**  
 An enum of the six supported architectures with their raw constant values. `CpuType::from_str` accepts case-insensitive aliases (`"aarch64"` → `Arm64`, `"amd64"` → `X86_64`, etc.), allowing the CLI to accept the same arch strings that tools like `lipo` and the `ARCH` environment variable use.
 
 **`mor` CLI (examples/mor.rs)**  
-A `clap`-derived CLI that wraps the library. It resolves `--show` argument aliases (e.g. `h` → `headers`, `all` → all four types) into a canonical list of display types, then calls the appropriate `MachO` methods in order. Architecture selection follows a priority chain: `--arch` flag → `ARCH` environment variable → host machine architecture (via `std::env::consts::ARCH`). This matches the behavior of the `ARCH` variable used in Xcode build systems.
+A `clap`-derived CLI with two subcommands: `dump` and `list`. `dump [TYPES...] FILE` renders full detail for the specified types; omitting types dumps all four (headers, commands, segments, sections). The last positional argument is always treated as the file. `list TYPE FILE` prints one-line summaries. Architecture selection follows a priority chain: `--arch` flag → `ARCH` environment variable → host machine architecture (via `std::env::consts::ARCH`). This matches the behavior of the `ARCH` variable used in Xcode build systems.
 
 ### Data Flow
 
-When `mor /path/to/binary --show headers,commands` is run:
+When `mor dump headers commands /path/to/binary` is run:
 
-1. `clap` parses args; `--arch` or `$ARCH` is resolved to a `CpuType`.
-2. `MachO::from_path_with_arch(path, arch)` opens the file, reads the first 4 bytes to determine if it's a fat binary, then seeks to the correct Mach-O slice offset and reads 32 bytes into a `MachOHeader`.
-3. `MachOHeader::architecture()` validates the magic number; an error is returned if invalid.
-4. For `"headers"`, `macho.dump()` delegates to `MachOHeader::dump()`, formatting all fields as a single block of text to stdout.
-5. For `"commands"`, `macho.dump_commands(path)` re-opens the file, re-parses the fat header to find the slice offset, seeks past the Mach-O header, then iterates `n_cmds` times: reading the 8-byte `(cmd, cmdsize)` prefix, printing `lc_name(cmd)`, and for `LC_SEGMENT_64` additionally parsing the full body via `SegmentCommand64::from_reader`.
+1. `clap` collects all positional args; the last is the file, the rest are parsed as dump types. `--arch` or `$ARCH` is resolved to a `CpuType`.
+2. For `"headers"`, `MachOHeader::enumerate(path, arch)` calls `MachO::from_path_with_arch`, clones the header, and returns it. `detail()` delegates to `MachOHeader::dump()`.
+3. For `"commands"`, `LoadCommand::enumerate(path, arch)` calls `macho_slice_offset` to find the correct Mach-O slice, reads the header to get `n_cmds`, then iterates all load commands — matching `cmd` values to construct typed `LoadCommand` variants (`Segment64`, `LoadDylib`, `Unknown`). `detail()` renders each command's full information.
+4. The `list` subcommand uses the same `enumerate` path but calls `summary()` instead of `detail()`, printing one line per item.
 
 ---
 
@@ -108,13 +118,16 @@ arch[]          20-byte per-arch entries: cpu_type, cpu_subtype, offset, size, a
 ## Configuration and Environment
 
 - **`--arch` flag** or **`ARCH` environment variable**: selects an architecture slice from a universal binary. Accepts `arm64`, `x86_64`, `aarch64`, `amd64`, and others (see `CpuType::from_str`).
-- **`--show` flag**: comma-separated list of display types. Defaults to `all` when omitted.
+- **Subcommands**: `dump` (full detail) and `list` (one-line summaries). `dump` accepts optional type names as positional args before the file; `list` takes a single type argument.
 - No config files, no persistent state.
 
 To build and run:
 ```bash
 cargo build
-cargo run --example mor -- /path/to/binary --show all
+cargo run --example mor -- dump /path/to/binary          # dumps all types
+cargo run --example mor -- dump headers /path/to/binary
+cargo run --example mor -- dump headers commands /path/to/binary
+cargo run --example mor -- list commands /path/to/binary
 ```
 
 The `armls` file at the repository root is a sample arm64e Mach-O executable included as a convenient test target.
@@ -123,10 +136,8 @@ The `armls` file at the repository root is a sample arm64e Mach-O executable inc
 
 ## Open Questions
 
-- [ ] `dump_commands` re-parses the fat binary header independently of `from_path_with_arch`, and does not honor the `--arch` selection for load command display — it always picks the first slice. The arch selection logic should be unified.
-- [ ] `segments` and `sections` display types in the CLI are stubs that print `"(not yet implemented)"`. `SegmentCommand64` can display segments, but the CLI hasn't been wired up to use it; sections have no parser yet.
-- [ ] The `test_group_aliases` test in `examples/mor.rs` asserts `all.len() == 3` (and `l.len() == 2`), but the alias definitions map `all` to 4 types and `l` to 3. These tests appear to be stale and would fail if run.
-- [ ] The library's `dump_commands` takes a `path: &str` parameter rather than reusing the already-opened file, requiring a second open. The method signature could accept an `impl Read + Seek` or simply reuse the file handle from construction.
+- [ ] `sections` and `symbols` in the CLI are stubs that print `"(not yet implemented)"`. Sections have no parser yet; symbols require `LC_SYMTAB` parsing.
+- [ ] Additional `LoadCommand` variants (e.g. `LC_UUID`, `LC_BUILD_VERSION`, `LC_MAIN`) could be added as typed enum variants for richer display.
 
 ---
 
@@ -135,3 +146,4 @@ The `armls` file at the repository root is a sample arm64e Mach-O executable inc
 | Date | Change |
 |------|--------|
 | 2026-03-30 | Initial document generated from codebase |
+| 2026-03-31 | Updated for trait-based architecture (ParsableItem, MachOEnumerable, LoadCommand enum, subcommand CLI) |

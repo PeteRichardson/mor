@@ -28,14 +28,17 @@
 
 mod load_commands;
 mod macho_header;
+mod traits;
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
 pub use load_commands::LC_COMMANDS;
+pub use load_commands::LoadCommand;
 pub use load_commands::SegmentCommand64;
 pub use load_commands::lc_name;
 pub use macho_header::MachOHeader;
+pub use traits::{MachOEnumerable, ParsableItem};
 
 /// CPU type constants for architecture matching
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,6 +78,56 @@ impl CpuType {
     }
 }
 
+/// Determine the byte offset of the Mach-O slice within a file.
+///
+/// For single-architecture binaries this returns 0. For universal (fat) binaries
+/// it locates the slice matching `arch`, or the first slice if `arch` is `None`.
+pub fn macho_slice_offset(
+    path: &str,
+    arch: Option<CpuType>,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    let mut file = File::open(path)?;
+    let mut magic_buf = [0u8; 4];
+    file.read_exact(&mut magic_buf)?;
+    let first_magic = u32::from_be_bytes(magic_buf);
+
+    if first_magic == 0xcafebabe || first_magic == 0xbebafeca {
+        let mut nfat_buf = [0u8; 4];
+        file.read_exact(&mut nfat_buf)?;
+        let nfat_arch = u32::from_be_bytes(nfat_buf) as usize;
+
+        for i in 0..nfat_arch {
+            let mut arch_header = [0u8; 20];
+            file.read_exact(&mut arch_header)?;
+
+            let cpu_type = u32::from_be_bytes([
+                arch_header[0],
+                arch_header[1],
+                arch_header[2],
+                arch_header[3],
+            ]);
+            let arch_offset = u32::from_be_bytes([
+                arch_header[8],
+                arch_header[9],
+                arch_header[10],
+                arch_header[11],
+            ]) as u64;
+
+            if arch.is_none() && i == 0 {
+                return Ok(arch_offset);
+            }
+            if let Some(requested) = arch {
+                if cpu_type == requested as u32 {
+                    return Ok(arch_offset);
+                }
+            }
+        }
+        Err(format!("Architecture {:?} not found in universal binary", arch).into())
+    } else {
+        Ok(0)
+    }
+}
+
 /// Represents a parsed Mach-O binary file.
 ///
 /// This struct provides an interface for reading and analyzing Mach-O file headers.
@@ -86,6 +139,10 @@ pub struct MachO {
 }
 
 impl MachO {
+    /// Returns a reference to the parsed Mach-O header.
+    pub fn header(&self) -> &MachOHeader {
+        &self.header
+    }
     /// Parses a Mach-O file from the specified file path.
     ///
     /// Automatically handles universal (fat) binaries by selecting the requested architecture.
@@ -105,68 +162,9 @@ impl MachO {
         path: &str,
         arch: Option<CpuType>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        let offset = macho_slice_offset(path, arch)?;
         let mut file = File::open(path)?;
-        let mut header_buffer = [0u8; 4];
-        file.read_exact(&mut header_buffer)?;
-
-        let first_magic = u32::from_be_bytes(header_buffer);
-
-        // Check if it's a universal binary
-        if first_magic == 0xcafebabe || first_magic == 0xbebafeca {
-            // Read number of architectures
-            let mut nfat_arch_buf = [0u8; 4];
-            file.read_exact(&mut nfat_arch_buf)?;
-            let nfat_arch = u32::from_be_bytes(nfat_arch_buf) as usize;
-
-            // Find the requested architecture
-            let mut offset = None;
-            for i in 0..nfat_arch {
-                let mut arch_header = [0u8; 20];
-                file.read_exact(&mut arch_header)?;
-
-                let cpu_type = u32::from_be_bytes([
-                    arch_header[0],
-                    arch_header[1],
-                    arch_header[2],
-                    arch_header[3],
-                ]);
-                let arch_offset = u32::from_be_bytes([
-                    arch_header[8],
-                    arch_header[9],
-                    arch_header[10],
-                    arch_header[11],
-                ]) as u64;
-
-                // If no specific architecture requested, use the first one
-                if arch.is_none() && i == 0 {
-                    offset = Some(arch_offset);
-                    break;
-                }
-
-                // If a specific architecture is requested, find it
-                if let Some(requested_arch) = arch {
-                    if cpu_type == requested_arch as u32 {
-                        offset = Some(arch_offset);
-                        break;
-                    }
-                }
-            }
-
-            let offset = match offset {
-                Some(o) => o,
-                None => {
-                    return Err(
-                        format!("Architecture {:?} not found in universal binary", arch).into(),
-                    );
-                }
-            };
-
-            // Seek to the offset and read the Mach-O header
-            file.seek(SeekFrom::Start(offset))?;
-        } else {
-            // Single architecture binary, reset to the beginning
-            file.seek(SeekFrom::Start(0))?;
-        }
+        file.seek(SeekFrom::Start(offset))?;
 
         // Read the Mach-O header
         let mut buffer = [0u8; 32];
@@ -219,100 +217,5 @@ impl MachO {
     /// - Flags with human-readable names
     pub fn dump(&self) {
         self.header.dump();
-    }
-
-    /// Dumps load command information for the Mach-O file.
-    ///
-    /// Currently supports:
-    /// - LC_SEGMENT_64 (0x19): 64-bit segments
-    ///
-    /// Other load commands are displayed as "Unknown load command".
-    pub fn dump_commands(&self, path: &str) -> std::io::Result<()> {
-        let mut file = File::open(path)?;
-
-        // Seek past the universal header if present
-        let mut header_buffer = [0u8; 4];
-        file.read_exact(&mut header_buffer)?;
-        let first_magic = u32::from_be_bytes(header_buffer);
-
-        let mut mach_o_offset = 0u64;
-
-        // Check if it's a universal binary
-        if first_magic == 0xcafebabe || first_magic == 0xbebafeca {
-            // For now, just use the first architecture
-            let mut nfat_arch_buf = [0u8; 4];
-            file.read_exact(&mut nfat_arch_buf)?;
-            let nfat_arch = u32::from_be_bytes(nfat_arch_buf) as usize;
-
-            if nfat_arch > 0 {
-                let mut arch_header = [0u8; 20];
-                file.read_exact(&mut arch_header)?;
-                mach_o_offset = u32::from_be_bytes([
-                    arch_header[8],
-                    arch_header[9],
-                    arch_header[10],
-                    arch_header[11],
-                ]) as u64;
-            }
-        }
-
-        // Seek to Mach-O header
-        file.seek(SeekFrom::Start(mach_o_offset))?;
-
-        // Read Mach-O header
-        let mut buffer = [0u8; 32];
-        file.read_exact(&mut buffer)?;
-
-        let n_cmds = u32::from_le_bytes([buffer[16], buffer[17], buffer[18], buffer[19]]);
-
-        // Position after the header is where load commands begin
-        let load_commands_start = mach_o_offset + 32;
-        file.seek(SeekFrom::Start(load_commands_start))?;
-
-        // Parse and display load commands
-        for _ in 0..n_cmds {
-            // Read command type and size
-            let mut cmd_buf = [0u8; 8];
-            file.read_exact(&mut cmd_buf)?;
-
-            let cmd = u32::from_le_bytes([cmd_buf[0], cmd_buf[1], cmd_buf[2], cmd_buf[3]]);
-            let cmdsize = u32::from_le_bytes([cmd_buf[4], cmd_buf[5], cmd_buf[6], cmd_buf[7]]);
-
-            // Process based on command type
-            match cmd {
-                0x19 => {
-                    // LC_SEGMENT_64
-                    // Read the rest of the segment command
-                    let remaining = cmdsize - 8; // Already read 8 bytes (cmd + cmdsize)
-                    let mut segment_data = vec![0u8; remaining as usize];
-                    file.read_exact(&mut segment_data)?;
-
-                    // Create a reader for the segment data
-                    let mut cursor = std::io::Cursor::new(segment_data);
-                    match SegmentCommand64::from_reader(&mut cursor) {
-                        Ok(segment) => {
-                            segment.dump();
-                        }
-                        Err(_) => {
-                            println!("{} (0x{:x})", load_commands::lc_name(cmd), cmd);
-                        }
-                    }
-                }
-                _ => {
-                    // Unhandled load command - skip to next one
-                    let remaining = cmdsize - 8; // Already read 8 bytes
-                    let mut skip_buf = vec![0u8; remaining as usize];
-                    file.read_exact(&mut skip_buf)?;
-                    println!(
-                        "{} (0x{:x}, size: {})",
-                        load_commands::lc_name(cmd),
-                        cmd,
-                        cmdsize
-                    );
-                }
-            }
-        }
-
-        Ok(())
     }
 }

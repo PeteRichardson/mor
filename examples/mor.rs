@@ -1,86 +1,63 @@
-use clap::Parser;
-use mor::{CpuType, MachO};
-use std::collections::HashMap;
+use clap::{Parser, Subcommand, ValueEnum};
+use mor::{CpuType, LoadCommand, MachOEnumerable, MachOHeader, ParsableItem, SegmentCommand64};
 
 #[derive(Parser)]
 #[command(name = "mor")]
 #[command(about = "Mach-O file analyzer", long_about = None)]
-struct Args {
-    /// File to analyze
-    #[arg(value_name = "FILE")]
-    filename: String,
-
-    /// Show information: comma-separated list of types (headers, commands, segments, sections)
-    /// Supports aliases: h/head/headers, c/cmd/cmds/commands, seg/segments, sec/sections
-    /// Group aliases: all (all types), l (commands + segments + sections, linker-related)
-    /// Defaults to "all" if not specified
-    #[arg(short, long, value_name = "TYPES")]
-    show: Option<String>,
-
+struct Cli {
     /// Architecture to extract from universal binary (x86_64, arm64, etc.)
     /// Can also be set via ARCH environment variable
-    /// Defaults to the current machine's architecture (e.g., arm64 on Apple Silicon)
-    #[arg(long, value_name = "ARCH")]
+    /// Defaults to the current machine's architecture
+    #[arg(long, global = true, value_name = "ARCH")]
     arch: Option<String>,
+
+    #[command(subcommand)]
+    command: Command,
 }
 
-fn parse_show_types(show_arg: &str) -> Result<Vec<String>, String> {
-    // Map of aliases to canonical dump type names
-    // Aliases can map to single types or groups of types
-    let aliases: HashMap<&str, Vec<&str>> = [
-        // Individual types
-        ("h", vec!["headers"]),
-        ("head", vec!["headers"]),
-        ("headers", vec!["headers"]),
-        ("c", vec!["commands"]),
-        ("cmd", vec!["commands"]),
-        ("cmds", vec!["commands"]),
-        ("commands", vec!["commands"]),
-        ("s", vec!["segments"]),
-        ("seg", vec!["segments"]),
-        ("segments", vec!["segments"]),
-        ("sec", vec!["sections"]),
-        ("section", vec!["sections"]),
-        ("sections", vec!["sections"]),
-        // Groups/aliases for multiple types
-        ("all", vec!["headers", "commands", "segments", "sections"]),
-        ("l", vec!["commands", "segments", "sections"]), // linker-related
-    ]
-    .iter()
-    .cloned()
-    .collect();
+#[derive(Subcommand)]
+enum Command {
+    /// Dump detailed information about Mach-O structures
+    ///
+    /// Usage: mor dump [TYPES...] FILE
+    ///
+    /// TYPES can be: headers, commands, segments, sections.
+    /// If no types are given, all types are dumped.
+    Dump {
+        /// Types to dump, followed by the file to analyze.
+        /// The last argument is always the file.
+        #[arg(required = true)]
+        args: Vec<String>,
+    },
+    /// List one-line summaries of Mach-O structures
+    List {
+        /// Type to list
+        #[arg(value_enum)]
+        type_: ListType,
 
-    let mut show_types = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+        /// File to analyze
+        #[arg(value_name = "FILE")]
+        file: String,
+    },
+}
 
-    for item in show_arg.split(',') {
-        let item = item.trim();
-        if item.is_empty() {
-            continue;
-        }
+#[derive(Clone, Debug, PartialEq, ValueEnum)]
+enum DumpType {
+    Headers,
+    Commands,
+    Segments,
+    Sections,
+}
 
-        match aliases.get(item) {
-            Some(types) => {
-                for canonical in types {
-                    if seen.insert(*canonical) {
-                        show_types.push(canonical.to_string());
-                    }
-                }
-            }
-            None => {
-                return Err(format!(
-                    "Unknown show type: '{}'. Valid types: headers, commands, segments, sections. Aliases: all, l (linker)",
-                    item
-                ));
-            }
-        }
-    }
-
-    Ok(show_types)
+#[derive(Clone, ValueEnum)]
+enum ListType {
+    Commands,
+    Segments,
+    Sections,
+    Symbols,
 }
 
 fn get_current_machine_arch() -> Option<CpuType> {
-    // Map the compile-time target architecture to CpuType
     match std::env::consts::ARCH {
         "aarch64" => Some(CpuType::Arm64),
         "x86_64" => Some(CpuType::X86_64),
@@ -92,65 +69,78 @@ fn get_current_machine_arch() -> Option<CpuType> {
     }
 }
 
-fn main() {
-    let mut args = Args::parse();
+fn resolve_arch(arch_arg: Option<String>) -> Option<CpuType> {
+    let arch_str = arch_arg.or_else(|| std::env::var("ARCH").ok());
 
-    // Check ARCH environment variable if --arch not specified
-    if args.arch.is_none() {
-        if let Ok(env_arch) = std::env::var("ARCH") {
-            args.arch = Some(env_arch);
-        }
-    }
-
-    // Parse the architecture, defaulting to the current machine's architecture
-    let cpu_type = match &args.arch {
-        Some(arch_str) => match CpuType::from_str(arch_str) {
+    match arch_str {
+        Some(s) => match CpuType::from_str(&s) {
             Some(cpu) => Some(cpu),
             None => {
                 eprintln!(
                     "Error: Unknown architecture '{}'. Valid options: x86_64, arm64, arm, powerpc, powerpc64",
-                    arch_str
+                    s
                 );
                 std::process::exit(1);
             }
         },
-        None => {
-            // Default to the current machine's architecture for universal binaries
-            get_current_machine_arch()
-        }
+        None => get_current_machine_arch(),
+    }
+}
+
+fn parse_dump_type(s: &str) -> Option<DumpType> {
+    match s {
+        "headers" => Some(DumpType::Headers),
+        "commands" => Some(DumpType::Commands),
+        "segments" => Some(DumpType::Segments),
+        "sections" => Some(DumpType::Sections),
+        _ => None,
+    }
+}
+
+/// Parse dump subcommand args: all leading known type names are types,
+/// the last argument is the file. If only one arg, it's the file and
+/// all types are dumped.
+fn parse_dump_args(args: &[String]) -> Result<(Vec<DumpType>, &str), String> {
+    if args.is_empty() {
+        return Err("dump requires at least a file argument".to_string());
+    }
+
+    let file = &args[args.len() - 1];
+    let type_args = &args[..args.len() - 1];
+
+    let types = if type_args.is_empty() {
+        vec![
+            DumpType::Headers,
+            DumpType::Commands,
+            DumpType::Segments,
+            DumpType::Sections,
+        ]
+    } else {
+        type_args
+            .iter()
+            .map(|s| {
+                parse_dump_type(s).ok_or_else(|| {
+                    format!(
+                        "Unknown dump type '{}'. Valid types: headers, commands, segments, sections",
+                        s
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?
     };
 
-    match MachO::from_path_with_arch(&args.filename, cpu_type) {
-        Ok(macho) => {
-            // Default to showing all types if nothing is specified
-            let show_arg = args.show.as_deref().unwrap_or("all");
+    Ok((types, file))
+}
 
-            match parse_show_types(show_arg) {
-                Ok(show_types) => {
-                    for show_type in show_types {
-                        match show_type.as_str() {
-                            "headers" => macho.dump(),
-                            "commands" => {
-                                if let Err(e) = macho.dump_commands(&args.filename) {
-                                    eprintln!("Error reading load commands: {}", e);
-                                }
-                            }
-                            "segments" => {
-                                println!("Segments:");
-                                println!("(segments not yet implemented)");
-                            }
-                            "sections" => {
-                                println!("Sections:");
-                                println!("(sections not yet implemented)");
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                Err(e) => {
-                    eprintln!("Error: {}", e);
-                    std::process::exit(1);
-                }
+fn run_enumerate<T: ParsableItem + MachOEnumerable>(
+    file: &str,
+    arch: Option<CpuType>,
+    render: fn(usize, &T),
+) {
+    match T::enumerate(file, arch) {
+        Ok(items) => {
+            for (i, item) in &items {
+                render(*i, item);
             }
         }
         Err(e) => {
@@ -160,106 +150,120 @@ fn main() {
     }
 }
 
+fn main() {
+    let cli = Cli::parse();
+    let cpu_type = resolve_arch(cli.arch);
+
+    match cli.command {
+        Command::Dump { args } => {
+            let (types, file) = match parse_dump_args(&args) {
+                Ok(result) => result,
+                Err(e) => {
+                    eprintln!("Error: {}", e);
+                    std::process::exit(1);
+                }
+            };
+
+            for dump_type in &types {
+                match dump_type {
+                    DumpType::Headers => {
+                        run_enumerate::<MachOHeader>(&file, cpu_type, |_, item| item.detail());
+                    }
+                    DumpType::Commands => {
+                        run_enumerate::<LoadCommand>(&file, cpu_type, |_, item| item.detail());
+                    }
+                    DumpType::Segments => {
+                        run_enumerate::<SegmentCommand64>(&file, cpu_type, |_, item| item.detail());
+                    }
+                    DumpType::Sections => {
+                        println!("(sections not yet implemented)");
+                    }
+                }
+            }
+        }
+        Command::List { type_, file } => match type_ {
+            ListType::Commands => {
+                run_enumerate::<LoadCommand>(&file, cpu_type, |i, item| {
+                    println!("{:3}: {}", i, item.summary());
+                });
+            }
+            ListType::Segments => {
+                run_enumerate::<SegmentCommand64>(&file, cpu_type, |i, item| {
+                    println!("{:3}: {}", i, item.summary());
+                });
+            }
+            ListType::Sections => {
+                println!("(sections not yet implemented)");
+            }
+            ListType::Symbols => {
+                println!("(symbols not yet implemented)");
+            }
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_single_individual_types() {
-        assert_eq!(parse_show_types("h").unwrap(), vec!["headers"]);
-        assert_eq!(parse_show_types("s").unwrap(), vec!["segments"]);
-        assert_eq!(parse_show_types("sec").unwrap(), vec!["sections"]);
+    fn args(strs: &[&str]) -> Vec<String> {
+        strs.iter().map(|s| s.to_string()).collect()
     }
 
     #[test]
-    fn test_single_aliases() {
-        assert_eq!(parse_show_types("headers").unwrap(), vec!["headers"]);
-        assert_eq!(parse_show_types("head").unwrap(), vec!["headers"]);
-        assert_eq!(parse_show_types("segments").unwrap(), vec!["segments"]);
-        assert_eq!(parse_show_types("seg").unwrap(), vec!["segments"]);
-        assert_eq!(parse_show_types("sections").unwrap(), vec!["sections"]);
-        assert_eq!(parse_show_types("section").unwrap(), vec!["sections"]);
+    fn test_parse_dump_type_valid() {
+        assert_eq!(parse_dump_type("headers"), Some(DumpType::Headers));
+        assert_eq!(parse_dump_type("commands"), Some(DumpType::Commands));
+        assert_eq!(parse_dump_type("segments"), Some(DumpType::Segments));
+        assert_eq!(parse_dump_type("sections"), Some(DumpType::Sections));
     }
 
     #[test]
-    fn test_group_aliases() {
-        let all = parse_show_types("all").unwrap();
-        assert_eq!(all.len(), 3);
-        assert!(all.contains(&"headers".to_string()));
-        assert!(all.contains(&"segments".to_string()));
-        assert!(all.contains(&"sections".to_string()));
-
-        let linker = parse_show_types("l").unwrap();
-        assert_eq!(linker.len(), 2);
-        assert!(linker.contains(&"segments".to_string()));
-        assert!(linker.contains(&"sections".to_string()));
-        assert!(!linker.contains(&"headers".to_string()));
+    fn test_parse_dump_type_invalid() {
+        assert_eq!(parse_dump_type("unknown"), None);
+        assert_eq!(parse_dump_type("Headers"), None);
+        assert_eq!(parse_dump_type(""), None);
     }
 
     #[test]
-    fn test_comma_separated() {
-        let result = parse_show_types("h,seg").unwrap();
-        assert_eq!(result.len(), 2);
-        assert!(result.contains(&"headers".to_string()));
-        assert!(result.contains(&"segments".to_string()));
+    fn test_parse_dump_args_file_only() {
+        let a = args(&["./armls"]);
+        let (types, file) = parse_dump_args(&a).unwrap();
+        assert_eq!(file, "./armls");
+        assert_eq!(types.len(), 4);
+        assert_eq!(types[0], DumpType::Headers);
+        assert_eq!(types[1], DumpType::Commands);
+        assert_eq!(types[2], DumpType::Segments);
+        assert_eq!(types[3], DumpType::Sections);
     }
 
     #[test]
-    fn test_comma_separated_with_spaces() {
-        let result = parse_show_types("h , seg , sec").unwrap();
-        assert_eq!(result.len(), 3);
-        assert!(result.contains(&"headers".to_string()));
-        assert!(result.contains(&"segments".to_string()));
-        assert!(result.contains(&"sections".to_string()));
+    fn test_parse_dump_args_single_type() {
+        let a = args(&["segments", "./armls"]);
+        let (types, file) = parse_dump_args(&a).unwrap();
+        assert_eq!(file, "./armls");
+        assert_eq!(types, vec![DumpType::Segments]);
     }
 
     #[test]
-    fn test_deduplication() {
-        let result = parse_show_types("h,headers,head").unwrap();
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], "headers");
+    fn test_parse_dump_args_multiple_types() {
+        let a = args(&["headers", "commands", "./binary"]);
+        let (types, file) = parse_dump_args(&a).unwrap();
+        assert_eq!(file, "./binary");
+        assert_eq!(types, vec![DumpType::Headers, DumpType::Commands]);
     }
 
     #[test]
-    fn test_group_alias_deduplication() {
-        let result = parse_show_types("all,h,seg").unwrap();
-        assert_eq!(result.len(), 3);
-        assert!(result.contains(&"headers".to_string()));
-        assert!(result.contains(&"segments".to_string()));
-        assert!(result.contains(&"sections".to_string()));
-    }
-
-    #[test]
-    fn test_empty_string() {
-        assert_eq!(parse_show_types("").unwrap(), vec![] as Vec<String>);
-    }
-
-    #[test]
-    fn test_only_commas() {
-        assert_eq!(parse_show_types(",,,").unwrap(), vec![] as Vec<String>);
-    }
-
-    #[test]
-    fn test_unknown_type_error() {
-        let result = parse_show_types("h,unknown");
+    fn test_parse_dump_args_unknown_type_error() {
+        let a = args(&["headers", "bogus", "./armls"]);
+        let result = parse_dump_args(&a);
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("unknown"));
+        assert!(result.unwrap_err().contains("bogus"));
     }
 
     #[test]
-    fn test_invalid_single_char() {
-        let result = parse_show_types("x");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_invalid_type_in_group() {
-        let result = parse_show_types("headers,invalid,segments");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_whitespace_only() {
-        assert_eq!(parse_show_types("   ").unwrap(), vec![] as Vec<String>);
+    fn test_parse_dump_args_empty() {
+        let a: Vec<String> = vec![];
+        assert!(parse_dump_args(&a).is_err());
     }
 }

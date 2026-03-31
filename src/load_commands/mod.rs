@@ -2,9 +2,11 @@
 
 pub mod lc_segment;
 pub mod lc_table;
+pub mod load_command;
 
 pub use lc_segment::SegmentCommand64;
 pub use lc_table::LC_COMMANDS;
+pub use load_command::LoadCommand;
 
 /// Returns the canonical name string for a Mach-O load command ID.
 ///

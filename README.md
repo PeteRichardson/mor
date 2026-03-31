@@ -11,7 +11,8 @@ Mach-O is the executable format used by macOS and iOS. This tool provides functi
 - List file flags with human-readable descriptions
 - List all load commands with canonical LC names (e.g. `LC_MAIN`, `LC_LOAD_DYLIB`)
 - Show segments with VM address, size, file offset, and protection flags
-- Flexible output control with easy-to-use aliases
+- Typed `LoadCommand` enum with parsed fields for `LC_SEGMENT_64` and `LC_LOAD_DYLIB`
+- Two-trait architecture: `ParsableItem` (display) and `MachOEnumerable` (file parsing)
 
 ## Building
 
@@ -24,68 +25,89 @@ cargo build --release
 ### As a Library
 
 ```rust
-use mor::MachO;
+use mor::{LoadCommand, MachOEnumerable, ParsableItem, SegmentCommand64};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let macho = MachO::from_path("/usr/bin/ls")?;
-    macho.dump();
+    // List all load commands
+    for (i, cmd) in LoadCommand::enumerate("/usr/bin/ls", None)? {
+        println!("{}: {}", i, cmd.summary());
+    }
+
+    // List segments only
+    for (i, seg) in SegmentCommand64::enumerate("/usr/bin/ls", None)? {
+        println!("{}: {}", i, seg.summary());
+    }
     Ok(())
 }
 ```
 
 ### As a Command-Line Tool
 
-The `mor` example provides a command-line interface:
+The `mor` example provides a command-line interface with two subcommands: `dump` and `list`.
+
+#### dump — detailed output
 
 ```bash
-cargo run --example mor -- /usr/bin/ls --show headers
+# Dump all information (headers, commands, segments, sections)
+cargo run --example mor -- dump /path/to/binary
+
+# Dump specific types
+cargo run --example mor -- dump headers /path/to/binary
+cargo run --example mor -- dump segments /path/to/binary
+cargo run --example mor -- dump headers commands /path/to/binary
 ```
+
+#### list — one-line summaries
+
+```bash
+# List all load commands (one line each)
+cargo run --example mor -- list commands /path/to/binary
+
+# List segments
+cargo run --example mor -- list segments /path/to/binary
+```
+
+#### Dump Types
+
+| Type | Description |
+|------|-------------|
+| `headers` | Display the Mach-O header information |
+| `commands` | Show all load commands with full detail |
+| `segments` | Display LC_SEGMENT_64 load commands |
+| `sections` | Display sections (coming soon) |
+
+#### List Types
+
+| Type | Description |
+|------|-------------|
+| `commands` | One-line summary per load command |
+| `segments` | One-line summary per segment |
+| `sections` | (coming soon) |
+| `symbols` | (coming soon) |
 
 #### Options
 
-- `-s, --show <TYPES>` - Comma-separated list of information types to display
 - `--arch <ARCH>` - Architecture to extract from universal binary (e.g., x86_64, arm64)
   - Can also be set via the `ARCH` environment variable
-
-#### Show Types and Aliases
-
-| Type | Aliases | Description |
-|------|---------|-------------|
-| `headers` | `h`, `head`, `headers` | Display the Mach-O header information |
-| `commands` | `c`, `cmd`, `cmds`, `commands` | List all load commands with their LC names |
-| `segments` | `s`, `seg`, `segments` | Display LC_SEGMENT_64 load commands |
-| `sections` | `sec`, `section`, `sections` | Display sections (coming soon) |
-
-#### Group Aliases
-
-| Alias | Expands To | Description |
-|-------|-----------|-------------|
-| `all` | headers, commands, segments, sections | Show all available information |
-| `l` | commands, segments, sections | Show linker-related information |
+  - Defaults to the current machine's architecture
 
 #### Examples
 
 ```bash
 # Show header information
-cargo run --example mor -- /path/to/binary --show headers
-cargo run --example mor -- /path/to/binary -s h
+cargo run --example mor -- dump headers /path/to/binary
 
 # List all load commands with LC names
-cargo run --example mor -- /path/to/binary --show commands
-cargo run --example mor -- /path/to/binary -s c
+cargo run --example mor -- list commands /path/to/binary
 
-# Show all information
-cargo run --example mor -- /path/to/binary -s all
-
-# Show linker-related info (commands, segments, and sections)
-cargo run --example mor -- /path/to/binary -s l
+# Dump commands and segments together
+cargo run --example mor -- dump commands segments /path/to/binary
 
 # Extract specific architecture from universal binary
-cargo run --example mor -- /path/to/universal_binary --arch arm64
-cargo run --example mor -- /path/to/universal_binary --arch x86_64
+cargo run --example mor -- dump --arch arm64 /path/to/universal_binary
 
 # Use ARCH environment variable
-ARCH=arm64 cargo run --example mor -- /path/to/universal_binary --show headers
+ARCH=arm64 cargo run --example mor -- dump headers /path/to/universal_binary
 ```
 
 ## Universal Binary Support
@@ -99,14 +121,14 @@ The tool automatically detects and handles universal (fat) binaries containing m
 
 ```bash
 # Use current machine's architecture (default)
-cargo run --example mor -- /usr/local/bin/some_universal_binary --show headers
+cargo run --example mor -- dump /usr/local/bin/some_universal_binary
 
 # Override with specific architecture
-cargo run --example mor -- /usr/local/bin/some_universal_binary --arch x86_64
-cargo run --example mor -- /usr/local/bin/some_universal_binary --arch arm64
+cargo run --example mor -- dump --arch x86_64 /usr/local/bin/some_universal_binary
+cargo run --example mor -- dump --arch arm64 /usr/local/bin/some_universal_binary
 
 # Use ARCH environment variable
-ARCH=arm64 cargo run --example mor -- /usr/local/bin/some_universal_binary --show headers
+ARCH=arm64 cargo run --example mor -- dump headers /usr/local/bin/some_universal_binary
 ```
 
 ### Supported Architectures

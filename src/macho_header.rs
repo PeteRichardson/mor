@@ -38,7 +38,7 @@
 /// assert_eq!(header.cpu_subtype_name(), "ARMv8");
 /// assert_eq!(header.file_type_name(), "MH_EXECUTE");
 /// ```
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MachOHeader {
     magic_number: u32,
     cpu_type: u32,
@@ -349,6 +349,34 @@ impl MachOHeader {
             self.flags(),
             self.flags_string()
         );
+    }
+}
+
+use crate::traits::{MachOEnumerable, ParsableItem};
+use crate::{CpuType, MachO};
+
+impl ParsableItem for MachOHeader {
+    fn summary(&self) -> String {
+        format!(
+            "{} {}, {} commands",
+            self.cpu_type_name(),
+            self.file_type_name(),
+            self.n_cmds(),
+        )
+    }
+
+    fn detail(&self) {
+        self.dump();
+    }
+}
+
+impl MachOEnumerable for MachOHeader {
+    fn enumerate(
+        path: &str,
+        arch: Option<CpuType>,
+    ) -> Result<Vec<(usize, Self)>, Box<dyn std::error::Error>> {
+        let macho = MachO::from_path_with_arch(path, arch)?;
+        Ok(vec![(0, macho.header().clone())])
     }
 }
 
